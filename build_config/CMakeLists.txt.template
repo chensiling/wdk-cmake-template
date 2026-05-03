@@ -1,0 +1,229 @@
+cmake_minimum_required(VERSION 3.20)
+
+get_filename_component(DRIVER_PROJECT_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
+if(NOT DRIVER_PROJECT_NAME)
+    message(FATAL_ERROR "Could not determine driver project name from '${CMAKE_CURRENT_SOURCE_DIR}'.")
+endif()
+
+string(MAKE_C_IDENTIFIER "${DRIVER_PROJECT_NAME}" DRIVER_TARGET_NAME)
+if(DRIVER_TARGET_NAME STREQUAL "")
+    set(DRIVER_TARGET_NAME DriverTarget)
+endif()
+
+project("${DRIVER_PROJECT_NAME}" LANGUAGES C CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "This sample builds a Windows kernel driver and requires Windows.")
+endif()
+
+if(NOT MSVC)
+    message(FATAL_ERROR "This sample requires the MSVC toolchain from Visual Studio Build Tools.")
+endif()
+
+set(WDK_ARCH "x64" CACHE STRING "WDK target architecture: x64 only")
+set_property(CACHE WDK_ARCH PROPERTY STRINGS x64)
+
+if(NOT WDK_ARCH STREQUAL "x64")
+    message(FATAL_ERROR "Unsupported WDK_ARCH='${WDK_ARCH}'. This driver project only supports x64.")
+endif()
+
+if(CMAKE_VS_PLATFORM_NAME AND NOT CMAKE_VS_PLATFORM_NAME MATCHES "^[Xx]64$")
+    message(FATAL_ERROR "Unsupported Visual Studio platform '${CMAKE_VS_PLATFORM_NAME}'. This driver project only supports x64.")
+endif()
+
+set(WDK_ROOT "$ENV{WindowsSdkDir}" CACHE PATH "Windows Kits root directory")
+if(NOT WDK_ROOT)
+    set(WDK_ROOT "C:/Program Files (x86)/Windows Kits/10")
+endif()
+file(TO_CMAKE_PATH "${WDK_ROOT}" WDK_ROOT)
+
+file(GLOB WDK_INCLUDE_DIRS LIST_DIRECTORIES true "${WDK_ROOT}/Include/10.*")
+list(SORT WDK_INCLUDE_DIRS COMPARE NATURAL ORDER DESCENDING)
+
+set(WDK_VERSION "")
+foreach(candidate_include_dir IN LISTS WDK_INCLUDE_DIRS)
+    get_filename_component(candidate_version "${candidate_include_dir}" NAME)
+    set(candidate_lib_dir "${WDK_ROOT}/Lib/${candidate_version}/km/${WDK_ARCH}")
+    if(EXISTS "${candidate_include_dir}/km/ntddk.h" AND EXISTS "${candidate_lib_dir}/ntoskrnl.lib")
+        set(WDK_VERSION "${candidate_version}")
+        set(WDK_INCLUDE_DIR "${candidate_include_dir}")
+        set(WDK_KM_LIB_DIR "${candidate_lib_dir}")
+        break()
+    endif()
+endforeach()
+
+if(NOT WDK_VERSION)
+    message(FATAL_ERROR
+        "Could not find a usable WDK under '${WDK_ROOT}'. "
+        "Install the Windows Driver Kit and configure from a Developer Command Prompt.")
+endif()
+
+message(STATUS "Using WDK ${WDK_VERSION} (${WDK_ARCH}) at ${WDK_ROOT}")
+
+set(DRIVER_EXTRA_LIBS "" CACHE STRING "Additional WDK libraries to link, separated by semicolons.")
+set(DRIVER_EXTRA_INCLUDE_DIRS "" CACHE STRING "Additional include directories, separated by semicolons.")
+set(DRIVER_EXTRA_COMPILE_DEFINITIONS "" CACHE STRING "Additional compile definitions, separated by semicolons.")
+set(DRIVER_EXTRA_COMPILE_OPTIONS "" CACHE STRING "Additional compiler options, separated by semicolons.")
+set(DRIVER_EXTRA_LINK_OPTIONS "" CACHE STRING "Additional linker options, separated by semicolons.")
+set(DRIVER_DISABLED_WARNINGS "4201;4324" CACHE STRING "MSVC warning IDs to disable, separated by semicolons.")
+set(DRIVER_ENTRY_POINT "DriverEntry" CACHE STRING "Kernel driver entry point symbol.")
+set(DRIVER_WARNING_LEVEL "4" CACHE STRING "MSVC warning level: 0, 1, 2, 3, or 4.")
+set_property(CACHE DRIVER_WARNING_LEVEL PROPERTY STRINGS 0 1 2 3 4)
+set(DRIVER_WARNINGS_AS_ERRORS ON CACHE BOOL "Treat compiler warnings as errors.")
+set(DRIVER_BUILD_OPTIONS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/build_config/build_options.cmake" CACHE FILEPATH "Optional project-specific driver build options.")
+
+if(EXISTS "${DRIVER_BUILD_OPTIONS_FILE}")
+    include("${DRIVER_BUILD_OPTIONS_FILE}")
+endif()
+
+if(NOT DRIVER_WARNING_LEVEL MATCHES "^[0-4]$")
+    message(FATAL_ERROR "Unsupported DRIVER_WARNING_LEVEL='${DRIVER_WARNING_LEVEL}'. Use 0, 1, 2, 3, or 4.")
+endif()
+
+if(NOT DRIVER_ENTRY_POINT)
+    message(FATAL_ERROR "DRIVER_ENTRY_POINT must not be empty.")
+endif()
+
+message(STATUS "Driver entry point: ${DRIVER_ENTRY_POINT}")
+message(STATUS "Driver warning level: /W${DRIVER_WARNING_LEVEL}")
+message(STATUS "Treat warnings as errors: ${DRIVER_WARNINGS_AS_ERRORS}")
+if(DRIVER_DISABLED_WARNINGS)
+    message(STATUS "Disabled warnings: ${DRIVER_DISABLED_WARNINGS}")
+endif()
+if(DRIVER_EXTRA_LIBS)
+    message(STATUS "Extra driver libraries: ${DRIVER_EXTRA_LIBS}")
+endif()
+if(DRIVER_EXTRA_INCLUDE_DIRS)
+    message(STATUS "Extra include dirs: ${DRIVER_EXTRA_INCLUDE_DIRS}")
+endif()
+if(DRIVER_EXTRA_COMPILE_DEFINITIONS)
+    message(STATUS "Extra compile definitions: ${DRIVER_EXTRA_COMPILE_DEFINITIONS}")
+endif()
+if(DRIVER_EXTRA_COMPILE_OPTIONS)
+    message(STATUS "Extra compile options: ${DRIVER_EXTRA_COMPILE_OPTIONS}")
+endif()
+if(DRIVER_EXTRA_LINK_OPTIONS)
+    message(STATUS "Extra link options: ${DRIVER_EXTRA_LINK_OPTIONS}")
+endif()
+
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    foreach(flag_var CMAKE_C_FLAGS_${config} CMAKE_CXX_FLAGS_${config})
+        string(REGEX REPLACE "/RTC[1su]*" "" ${flag_var} "${${flag_var}}")
+        string(REGEX REPLACE "/MDd?" "/MT" ${flag_var} "${${flag_var}}")
+        string(REGEX REPLACE "/EH[a-zA-Z-]*" "" ${flag_var} "${${flag_var}}")
+    endforeach()
+endforeach()
+
+file(GLOB_RECURSE DRIVER_SOURCE_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cxx"
+)
+
+file(GLOB_RECURSE DRIVER_HEADER_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hh"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.hxx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.inl"
+)
+
+if(NOT DRIVER_SOURCE_FILES)
+    message(FATAL_ERROR "No driver source files found under '${CMAKE_CURRENT_SOURCE_DIR}/src'.")
+endif()
+
+add_executable(${DRIVER_TARGET_NAME}
+    ${DRIVER_SOURCE_FILES}
+    ${DRIVER_HEADER_FILES}
+)
+
+set_target_properties(${DRIVER_TARGET_NAME} PROPERTIES
+    OUTPUT_NAME "${DRIVER_PROJECT_NAME}"
+    SUFFIX ".sys"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded"
+)
+
+target_include_directories(${DRIVER_TARGET_NAME} PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${WDK_INCLUDE_DIR}/km"
+    "${WDK_INCLUDE_DIR}/shared"
+    "${WDK_INCLUDE_DIR}/ucrt"
+)
+
+if(DRIVER_EXTRA_INCLUDE_DIRS)
+    target_include_directories(${DRIVER_TARGET_NAME} PRIVATE ${DRIVER_EXTRA_INCLUDE_DIRS})
+endif()
+
+target_compile_definitions(${DRIVER_TARGET_NAME} PRIVATE
+    POOL_NX_OPTIN=1
+    UNICODE
+    _UNICODE
+    WINVER=0x0A00
+    _WIN32_WINNT=0x0A00
+    NTDDI_VERSION=NTDDI_WIN10
+)
+
+target_compile_definitions(${DRIVER_TARGET_NAME} PRIVATE _AMD64_ AMD64 _WIN64 WIN64)
+
+if(DRIVER_EXTRA_COMPILE_DEFINITIONS)
+    target_compile_definitions(${DRIVER_TARGET_NAME} PRIVATE ${DRIVER_EXTRA_COMPILE_DEFINITIONS})
+endif()
+
+target_compile_options(${DRIVER_TARGET_NAME} PRIVATE
+    /nologo
+    /kernel
+    /Zl
+    /GS
+    /Gy
+    /Oi
+    /W${DRIVER_WARNING_LEVEL}
+    /Zc:wchar_t-
+    /Zc:preprocessor
+)
+
+foreach(disabled_warning IN LISTS DRIVER_DISABLED_WARNINGS)
+    if(NOT disabled_warning MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "Invalid disabled warning '${disabled_warning}'. Use numeric warning IDs.")
+    endif()
+    target_compile_options(${DRIVER_TARGET_NAME} PRIVATE /wd${disabled_warning})
+endforeach()
+
+if(DRIVER_EXTRA_COMPILE_OPTIONS)
+    target_compile_options(${DRIVER_TARGET_NAME} PRIVATE ${DRIVER_EXTRA_COMPILE_OPTIONS})
+endif()
+
+if(DRIVER_WARNINGS_AS_ERRORS)
+    target_compile_options(${DRIVER_TARGET_NAME} PRIVATE /WX)
+else()
+    target_compile_options(${DRIVER_TARGET_NAME} PRIVATE /WX-)
+endif()
+
+target_link_directories(${DRIVER_TARGET_NAME} PRIVATE
+    "${WDK_KM_LIB_DIR}"
+)
+
+target_link_libraries(${DRIVER_TARGET_NAME} PRIVATE
+    ntoskrnl.lib
+    hal.lib
+    BufferOverflowK.lib
+)
+
+if(DRIVER_EXTRA_LIBS)
+    target_link_libraries(${DRIVER_TARGET_NAME} PRIVATE ${DRIVER_EXTRA_LIBS})
+endif()
+
+target_link_options(${DRIVER_TARGET_NAME} PRIVATE
+    /nologo
+    /DRIVER
+    /SUBSYSTEM:NATIVE
+    /ENTRY:${DRIVER_ENTRY_POINT}
+    /NODEFAULTLIB
+    /INCREMENTAL:NO
+    /MANIFEST:NO
+    /DEBUG
+)
+
+if(DRIVER_EXTRA_LINK_OPTIONS)
+    target_link_options(${DRIVER_TARGET_NAME} PRIVATE ${DRIVER_EXTRA_LINK_OPTIONS})
+endif()
