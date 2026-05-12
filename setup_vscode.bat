@@ -150,7 +150,7 @@ if not exist ".vscode" mkdir ".vscode"
     echo         "_UNICODE",
     echo         "WINVER=0x0A00",
     echo         "_WIN32_WINNT=0x0A00",
-    echo         "NTDDI_VERSION=NTDDI_WIN10",
+    echo         "NTDDI_VERSION=NTDDI_WIN10_VB",
 )
 
 set "DEFINE_INDEX=0"
