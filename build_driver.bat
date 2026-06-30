@@ -13,6 +13,27 @@ set "DEFAULT_CMAKE_GENERATOR=Visual Studio 17 2022"
 
 set "ARG1=%~1"
 set "ARG2=%~2"
+if defined ARG1 if /I "!ARG1!"=="clean" (
+    set "CLEANED_ANY=0"
+    if exist "CMakeLists.txt" (
+        del /q "CMakeLists.txt"
+        echo   Removed CMakeLists.txt.
+        set "CLEANED_ANY=1"
+    )
+    if exist "build" (
+        rmdir /s /q "build"
+        echo   Removed build directory.
+        set "CLEANED_ANY=1"
+    )
+    if "!CLEANED_ANY!"=="0" echo   No build artifacts to clean.
+    exit /b 0
+)
+
+if defined ARG1 if /I "!ARG1!"=="strip" (
+    call :StripBuild
+    exit /b !errorlevel!
+)
+
 if defined ARG1 (
     if /I "!ARG1!"=="x64" (
         if defined ARG2 set "CONFIG=!ARG2!"
@@ -127,6 +148,7 @@ for %%V in (
     DRIVER_EXTRA_LINK_OPTIONS
     DRIVER_DISABLED_WARNINGS
     DRIVER_ENTRY_POINT
+    DRIVER_OPTIMIZATION
     DRIVER_WARNING_LEVEL
     DRIVER_WARNINGS_AS_ERRORS
 ) do (
@@ -139,19 +161,19 @@ echo.
 echo Configuring driver project...
 echo   Generator: !CMAKE_GENERATOR_NAME!
 echo   Architecture: !ARCH!
-echo   Configuration: !CONFIG!
+echo   Configurations: Debug, Release
 echo   WDK root: !WDK_ROOT!
 echo.
 
 cmake -S . -B build -G "!CMAKE_GENERATOR_NAME!" -A !ARCH! -DWDK_ARCH=!ARCH! -DWDK_ROOT="!WDK_ROOT_CMAKE!" !CMAKE_CONFIG_ARGS!
 if errorlevel 1 exit /b 1
 
-echo.
-echo Building driver...
-cmake --build build --config !CONFIG!
-if errorlevel 1 exit /b 1
-
-set "OUTPUT_DIR=build\!CONFIG!"
+for %%C in (Debug Release) do (
+    echo.
+    echo Building driver ^(%%C^)...
+    cmake --build build --config %%C
+    if errorlevel 1 exit /b 1
+)
 
 echo.
 echo Generating installation files...
@@ -161,13 +183,16 @@ if exist "driver_files\*.inf" (
 
     echo   StampInf: !STAMPINF_EXE!
     echo   INF architecture: !INF_ARCH!
-    for %%F in ("driver_files\*.inf") do (
-        set "INF_DEST=!OUTPUT_DIR!\%%~nxF"
-        copy /Y "%%~fF" "!INF_DEST!" >nul
-        if errorlevel 1 exit /b 1
-        "!STAMPINF_EXE!" -f "!INF_DEST!" -a !INF_ARCH! -d * -v *
-        if errorlevel 1 exit /b 1
-        echo   !INF_DEST!
+    for %%C in (Debug Release) do (
+        for %%F in ("driver_files\*.inf") do (
+            set "INF_DEST=build\%%C\%%~nxF"
+            if not exist "build\%%C" mkdir "build\%%C"
+            copy /Y "%%~fF" "!INF_DEST!" >nul
+            if errorlevel 1 exit /b 1
+            "!STAMPINF_EXE!" -f "!INF_DEST!" -a !INF_ARCH! -d * -v *
+            if errorlevel 1 exit /b 1
+            echo   !INF_DEST!
+        )
     )
 ) else (
     echo   No INF files found under driver_files.
@@ -175,7 +200,27 @@ if exist "driver_files\*.inf" (
 
 echo.
 echo Build finished:
-echo   !OUTPUT_DIR!\!DRIVER_PROJECT_NAME!.sys
+echo   build\Debug\!DRIVER_PROJECT_NAME!.sys
+echo   build\Release\!DRIVER_PROJECT_NAME!.sys
+
+call :StripBuild
+exit /b 0
+
+:StripBuild
+if not exist "build" exit /b 0
+set "STRIP_TEMP=%TEMP%\driver_strip_!RANDOM!"
+for %%C in (Debug Release) do (
+    if exist "build\%%C\*.sys" (
+        mkdir "!STRIP_TEMP!\%%C" 2>nul
+        copy /Y "build\%%C\*.sys" "!STRIP_TEMP!\%%C\" >nul 2>nul
+        copy /Y "build\%%C\*.pdb" "!STRIP_TEMP!\%%C\" >nul 2>nul
+        del /q "!STRIP_TEMP!\%%C\vc*.pdb" 2>nul
+    )
+)
+rmdir /s /q "build"
+xcopy "!STRIP_TEMP!\*" "build\" /E /Y /Q >nul
+rmdir /s /q "!STRIP_TEMP!" 2>nul
+echo   Stripped intermediates ^(kept .sys and .pdb^).
 exit /b 0
 
 :FindStampInf

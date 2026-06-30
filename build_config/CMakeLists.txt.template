@@ -67,6 +67,8 @@ set(DRIVER_EXTRA_COMPILE_OPTIONS "" CACHE STRING "Additional compiler options, s
 set(DRIVER_EXTRA_LINK_OPTIONS "" CACHE STRING "Additional linker options, separated by semicolons.")
 set(DRIVER_DISABLED_WARNINGS "4201;4324" CACHE STRING "MSVC warning IDs to disable, separated by semicolons.")
 set(DRIVER_ENTRY_POINT "DriverEntry" CACHE STRING "Kernel driver entry point symbol.")
+set(DRIVER_OPTIMIZATION "/Od" CACHE STRING "MSVC optimization level: /Od, /O1, /O2, /Ox.")
+set_property(CACHE DRIVER_OPTIMIZATION PROPERTY STRINGS /Od /O1 /O2 /Ox)
 set(DRIVER_WARNING_LEVEL "4" CACHE STRING "MSVC warning level: 0, 1, 2, 3, or 4.")
 set_property(CACHE DRIVER_WARNING_LEVEL PROPERTY STRINGS 0 1 2 3 4)
 set(DRIVER_WARNINGS_AS_ERRORS ON CACHE BOOL "Treat compiler warnings as errors.")
@@ -74,6 +76,10 @@ set(DRIVER_BUILD_OPTIONS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/build_config/build_op
 
 if(EXISTS "${DRIVER_BUILD_OPTIONS_FILE}")
     include("${DRIVER_BUILD_OPTIONS_FILE}")
+endif()
+
+if(NOT DRIVER_OPTIMIZATION MATCHES "^/O[ds12x]$")
+    message(FATAL_ERROR "Unsupported DRIVER_OPTIMIZATION='${DRIVER_OPTIMIZATION}'. Use /Od, /O1, /O2, or /Ox.")
 endif()
 
 if(NOT DRIVER_WARNING_LEVEL MATCHES "^[0-4]$")
@@ -85,6 +91,7 @@ if(NOT DRIVER_ENTRY_POINT)
 endif()
 
 message(STATUS "Driver entry point: ${DRIVER_ENTRY_POINT}")
+message(STATUS "Driver optimization: ${DRIVER_OPTIMIZATION}")
 message(STATUS "Driver warning level: /W${DRIVER_WARNING_LEVEL}")
 message(STATUS "Treat warnings as errors: ${DRIVER_WARNINGS_AS_ERRORS}")
 if(DRIVER_DISABLED_WARNINGS)
@@ -176,6 +183,7 @@ target_compile_options(${DRIVER_TARGET_NAME} PRIVATE
     /Zl
     /GS
     /Gy
+    ${DRIVER_OPTIMIZATION}
     /Oi
     /W${DRIVER_WARNING_LEVEL}
     /Zc:wchar_t-
